@@ -1,43 +1,61 @@
-# Astro Starter Kit: Minimal
+# Cocolo Travel — Catalogue d'activités
 
-```sh
-npm create astro@latest -- --template minimal
-```
+A single-page activity catalog for [Cocolo Travel](https://cocolotravel.com), listing bookable experiences in Japan (hiking, food, culture, photography, wellness, adventure, concierge services) with filtering by type, region, duration, difficulty, and season.
 
-> 🧑‍🚀 **Seasoned astronaut?** Delete this file. Have fun!
+Built with [Astro](https://astro.build) content collections and [Alpine.js](https://alpinejs.dev) for client-side filtering/sorting, deployed to Netlify.
 
-## 🚀 Project Structure
-
-Inside of your Astro project, you'll see the following folders and files:
+## Project structure
 
 ```text
 /
 ├── public/
+│   ├── admin/              # Decap CMS (git-gateway) config for editing activities via a web UI
+│   ├── fonts/               # Roslindale type family
+│   └── images/              # Activity photos uploaded via the CMS
 ├── src/
-│   └── pages/
-│       └── index.astro
-└── package.json
+│   ├── content/
+│   │   └── activities/      # One Markdown file per activity (frontmatter + description)
+│   ├── content.config.ts    # Zod schema for the `activities` collection
+│   ├── pages/
+│   │   └── index.astro      # The entire site: hero, filter bar, activity grid, detail modal
+│   └── styles/
+│       └── global.css
+├── astro.config.mjs
+└── netlify.toml              # Build command/publish dir, pinned to Node 22
 ```
 
-Astro looks for `.astro` or `.md` files in the `src/pages/` directory. Each page is exposed as a route based on its file name.
+## Content model
 
-There's nothing special about `src/components/`, but that's where we like to put any Astro/React/Vue/Svelte/Preact components.
+Each activity is a Markdown file in `src/content/activities/` with frontmatter validated against the schema in [`src/content.config.ts`](src/content.config.ts):
 
-Any static assets, like images, can be placed in the `public/` directory.
+| Field | Type | Notes |
+| --- | --- | --- |
+| `title` | string | |
+| `type` | enum | `hiking`, `cultural`, `food`, `photography`, `wellness`, `adventure`, `service` |
+| `region` | enum | `tokyo`, `kyoto`, `osaka`, `hakone`, `koyasan`, `nagoya`, `rural`, `multiple` |
+| `duration` | enum | `half-day`, `full-day`, `multi-day` |
+| `difficulty` | enum | `easy`, `moderate`, `challenging` |
+| `seasons` | enum[] | any of `spring`, `summer`, `autumn`, `winter` |
+| `price` | number (optional) | JPY, per person |
+| `image` | string (optional) | path under `/images` |
+| `summary` | string | shown on the activity card |
 
-## 🧞 Commands
+The Markdown body below the frontmatter is the full description, shown in the detail modal.
 
-All commands are run from the root of the project, from a terminal:
+Non-technical editors can manage these files through the Decap CMS UI at `/admin` instead of editing Markdown directly — see [`public/admin/config.yml`](public/admin/config.yml).
 
-| Command                   | Action                                           |
-| :------------------------ | :----------------------------------------------- |
-| `npm install`             | Installs dependencies                            |
-| `npm run dev`             | Starts local dev server at `localhost:4321`      |
-| `npm run build`           | Build your production site to `./dist/`          |
-| `npm run preview`         | Preview your build locally, before deploying     |
-| `npm run astro ...`       | Run CLI commands like `astro add`, `astro check` |
-| `npm run astro -- --help` | Get help using the Astro CLI                     |
+## Commands
 
-## 👀 Want to learn more?
+All commands run from the project root:
 
-Feel free to check [our documentation](https://docs.astro.build) or jump into our [Discord server](https://astro.build/chat).
+| Command | Action |
+| --- | --- |
+| `npm install` | Install dependencies |
+| `npm run dev` | Start local dev server at `localhost:4321` |
+| `npm run build` | Build the production site to `./dist/` |
+| `npm run preview` | Preview the production build locally |
+| `npm run astro ...` | Run Astro CLI commands (e.g. `astro check`) |
+
+## Deployment
+
+Deployed via Netlify ([`netlify.toml`](netlify.toml)): `npm run build` publishing `dist/`, pinned to Node 22.
