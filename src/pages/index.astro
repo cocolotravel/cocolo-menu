@@ -79,6 +79,7 @@ const typeIcons: Record<string, string> = {
 
 const iconClose = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>';
 const iconFilter = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg>';
+const iconLink = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>';
 
 const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_logo_linear_kodama.svg';
 ---
@@ -120,6 +121,20 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
       filtersOpen: false,
       modal: null,
       modalBodyHtml: '',
+      linkCopied: false,
+      copyTimer: null,
+
+      init() {
+        this.syncFromHash();
+        window.addEventListener('popstate', () => this.syncFromHash());
+      },
+
+      syncFromHash() {
+        const slug = location.hash.slice(1);
+        if (!slug) { this.deactivateModal(); return; }
+        const activity = this.activities.find(a => a.slug === slug);
+        if (activity) this.activateModal(activity); else this.deactivateModal();
+      },
 
       get filtered() {
         return this.activities
@@ -154,17 +169,53 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
         this.filters = { type: '', region: '', duration: '', difficulty: '', season: '' };
       },
 
-      openModal(activity) {
+      activateModal(activity) {
         this.modal = activity;
         const el = document.getElementById('body-' + activity.slug);
         this.modalBodyHtml = el ? el.innerHTML : '';
         document.body.style.overflow = 'hidden';
       },
 
-      closeModal() {
+      deactivateModal() {
         this.modal = null;
         this.modalBodyHtml = '';
         document.body.style.overflow = '';
+      },
+
+      openModal(activity) {
+        this.activateModal(activity);
+        if (location.hash.slice(1) !== activity.slug) {
+          history.pushState({ slug: activity.slug }, '', '#' + activity.slug);
+        }
+      },
+
+      closeModal() {
+        this.deactivateModal();
+        if (location.hash) {
+          history.pushState({ slug: null }, '', location.pathname + location.search);
+        }
+      },
+
+      copyLink(slug) {
+        const url = location.origin + location.pathname + '#' + slug;
+        const done = () => {
+          this.linkCopied = true;
+          clearTimeout(this.copyTimer);
+          this.copyTimer = setTimeout(() => { this.linkCopied = false; }, 2000);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(done).catch(() => {});
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = url;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); } catch (e) {}
+          document.body.removeChild(ta);
+          done();
+        }
       },
 
       onImageError(e) {
@@ -412,6 +463,17 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
               <h2 class="modal-title" x-text="modal.title"></h2>
               <button class="modal-close" @click="closeModal()" aria-label="Fermer">
                 <span class="icon" aria-hidden="true" set:html={iconClose} />
+              </button>
+            </div>
+
+            <div class="modal-actions">
+              <button
+                class="btn-copy-link"
+                @click="copyLink(modal.slug)"
+                :aria-label="linkCopied ? 'Lien copié' : 'Copier le lien de cette activité'"
+              >
+                <span class="icon" aria-hidden="true" set:html={iconLink} />
+                <span x-text="linkCopied ? 'Lien copié' : 'Copier le lien'"></span>
               </button>
             </div>
 

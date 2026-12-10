@@ -489,6 +489,32 @@ img { display: block; max-width: 100%; }
   border-color: var(--color-brand-sumi);
 }
 
+.modal-actions {
+  margin-bottom: 1rem;
+}
+
+.btn-copy-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: none;
+  border: 1px solid var(--color-brand-kodama);
+  border-radius: var(--radius-sm);
+  padding: 0.4rem 0.75rem;
+  font-family: var(--font-body);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weights-semibold);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  transition: background-color var(--transition);
+}
+
+.btn-copy-link:hover {
+  background: var(--color-brand-millennium-washi);
+}
+
+.btn-copy-link .icon { width: 0.9rem; height: 0.9rem; }
+
 .modal-tags {
   display: flex;
   flex-wrap: wrap;
@@ -580,7 +606,7 @@ img { display: block; max-width: 100%; }
 
 /* ── Responsive ────────────────────────────────────────── */
 @media (max-width: 760px) {
-  .filter-toolbar { display: block; margin: 1rem 0 0; }
+  .filter-toolbar { display: block; margin: 1rem 0 1.25rem; }
 
   .filter-panel-head {
     display: flex;
