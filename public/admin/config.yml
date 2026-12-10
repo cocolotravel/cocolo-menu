@@ -68,7 +68,15 @@ collections:
           - { label: "Automne",   value: "autumn" }
           - { label: "Hiver",    value: "winter" }
 
-      - { label: "Prix (¥)", name: "price", widget: "number", value_type: "int", required: false }
+      - label: "Budget"
+        name: "budget"
+        widget: "select"
+        required: false
+        options:
+          - { label: "$ Économique",   value: 1 }
+          - { label: "$$ Modéré",      value: 2 }
+          - { label: "$$$ Élevé",      value: 3 }
+          - { label: "$$$$ Très élevé", value: 4 }
 
       - { label: "Photo", name: "image", widget: "image", required: false, allow_multiple: false }
 

@@ -11,7 +11,7 @@ const activities = defineCollection({
     duration: z.enum(['half-day', 'full-day', 'multi-day']),
     difficulty: z.enum(['easy', 'moderate', 'challenging']),
     seasons: z.array(z.enum(['spring', 'summer', 'autumn', 'winter'])),
-    price: z.number().optional(),
+    budget: z.number().int().min(1).max(4).optional(),
     image: z.string().optional(),
     summary: z.string(),
   }),
