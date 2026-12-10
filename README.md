@@ -35,9 +35,9 @@ Each activity is a Markdown file in `src/content/activities/` with frontmatter v
 | `region` | enum | `tokyo`, `kyoto`, `osaka`, `hakone`, `koyasan`, `nagoya`, `rural`, `multiple` |
 | `duration` | enum | `half-day`, `full-day`, `multi-day` |
 | `difficulty` | enum | `easy`, `moderate`, `challenging` |
-| `seasons` | enum[] | any of `spring`, `summer`, `autumn`, `winter` |
-| `price` | number (optional) | JPY, per person |
-| `image` | string (optional) | path under `/images` |
+| `seasons` | enum[] | any of `spring`, `summer`, `autumn`, `winter`; all four renders as a single "Toute l'année" tag |
+| `budget` | number (optional) | 1–4, shown as a `$`–`$$$$` scale (part of a global trip price, never an exact figure) |
+| `image` | string (optional) | path under `/images`; falls back to a branded placeholder when absent or broken |
 | `summary` | string | shown on the activity card |
 
 The Markdown body below the frontmatter is the full description, shown in the detail modal.
