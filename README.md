@@ -42,7 +42,22 @@ Each activity is a Markdown file in `src/content/activities/` with frontmatter v
 
 The Markdown body below the frontmatter is the full description, shown in the detail modal.
 
-Non-technical editors can manage these files through the Decap CMS UI at `/admin` instead of editing Markdown directly — see [`public/admin/config.yml`](public/admin/config.yml).
+## Editing activities in the browser (`/admin`)
+
+<https://menu.cocolotravel.com/admin/> is a form-based editor (Decap CMS) for the activity files, so staff such as the sales team can update the catalogue without touching code or GitHub. Its fields are defined in [`public/admin/config.yml`](public/admin/config.yml).
+
+**Access** relies on Netlify Identity and Git Gateway, which are configured in the Netlify dashboard, not in this repository. Both must be enabled, and each editor needs to be invited as an Identity user. Logging in and saving have not been tested yet.
+
+The login widget is only loaded on `/admin/`. If an invitation or password-reset email link opens the home page and nothing happens, add `admin/` before the `#` in the address (`https://menu.cocolotravel.com/admin/#invite_token=…`).
+
+**To change an activity:**
+
+1. Log in at `/admin/`.
+2. Open **Activités** and pick an activity, or create a new one.
+3. Edit the fields. **Budget** sets the `$` to `$$$$` scale; leave it empty to show none. Never enter an exact price in any text field.
+4. Publish. This commits straight to `main`, and Netlify redeploys the live site. There is no draft or review step.
+
+Photos uploaded here are stored in `public/images/`.
 
 ## Commands
 
