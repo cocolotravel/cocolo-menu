@@ -16,6 +16,7 @@ const activities = rendered.map(({ entry }) => ({
   slug: entry.id,
   ...entry.data,
   image: entry.data.image ?? '',
+  allSeasons: entry.data.seasons.length === 4,
 }));
 
 const typeLabels: Record<string, string> = {
@@ -58,15 +59,28 @@ const seasonLabels: Record<string, string> = {
   winter: 'Hiver',
 };
 
-const typeEmoji: Record<string, string> = {
-  hiking: '🥾',
-  cultural: '⛩️',
-  food: '🍜',
-  photography: '📷',
-  wellness: '🧘',
-  adventure: '🌊',
-  service: '🤝',
+const budgetLabels: Record<number, string> = {
+  1: 'Économique',
+  2: 'Modéré',
+  3: 'Élevé',
+  4: 'Très élevé',
 };
+
+// Quiet, uniform line icons — no emoji. Single colour, inherits currentColor.
+const typeIcons: Record<string, string> = {
+  hiking: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 18.5 9 7l3.5 6 2-2.8L21.5 18.5Z"/></svg>',
+  cultural: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5.5h18M6.5 5.5v13M17.5 5.5v13M2 8.5h20"/></svg>',
+  food: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 11h17a8 7 0 0 1-8.5 7 8 7 0 0 1-8.5-7Z"/><path d="M9 4.5c0 .9-1 .9-1 1.8M12.3 3.8c0 .9-1 .9-1 1.8M15.6 4.5c0 .9-1 .9-1 1.8"/></svg>',
+  photography: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5h3l1.5-2h9L18 8.5h3v11H3Z"/><circle cx="12" cy="14" r="3.2"/></svg>',
+  wellness: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.3"/><circle cx="12" cy="12" r="5.6"/><circle cx="12" cy="12" r="9"/></svg>',
+  adventure: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10c1.8-2.4 3.6-2.4 5.4 0s3.6 2.4 5.4 0 3.6-2.4 5.4 0 3.6 2.4 5.4 0"/><path d="M2 15.5c1.8-2.4 3.6-2.4 5.4 0s3.6 2.4 5.4 0 3.6-2.4 5.4 0 3.6 2.4 5.4 0"/></svg>',
+  service: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.2a5.4 5.4 0 0 0-5.4 5.4v2.6l-1.8 3h14.4l-1.8-3v-2.6A5.4 5.4 0 0 0 12 4.2Z"/><path d="M9.8 18.4a2.2 2.2 0 0 0 4.4 0"/></svg>',
+};
+
+const iconClose = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>';
+const iconFilter = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg>';
+
+const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_logo_linear_kodama.svg';
 ---
 
 <!DOCTYPE html>
@@ -74,6 +88,7 @@ const typeEmoji: Record<string, string> = {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
   <link rel="apple-touch-icon" sizes="57x57" href="/favicon-57x57.png">
   <link rel="apple-touch-icon" sizes="60x60" href="/favicon-60x60.png">
   <link rel="apple-touch-icon" sizes="72x72" href="/favicon-72x72.png">
@@ -102,6 +117,7 @@ const typeEmoji: Record<string, string> = {
       activities: ${JSON.stringify(activities)},
       filters: { type: '', region: '', duration: '', difficulty: '', season: '' },
       sortBy: 'title',
+      filtersOpen: false,
       modal: null,
       modalBodyHtml: '',
 
@@ -116,14 +132,22 @@ const typeEmoji: Record<string, string> = {
             return true;
           })
           .sort((a, b) => {
-            if (this.sortBy === 'price-asc')  return a.price - b.price;
-            if (this.sortBy === 'price-desc') return b.price - a.price;
+            if (this.sortBy === 'budget-asc' || this.sortBy === 'budget-desc') {
+              if (a.budget == null && b.budget == null) return 0;
+              if (a.budget == null) return 1;
+              if (b.budget == null) return -1;
+              return this.sortBy === 'budget-asc' ? a.budget - b.budget : b.budget - a.budget;
+            }
             if (this.sortBy === 'duration') {
               const order = { 'half-day': 0, 'full-day': 1, 'multi-day': 2 };
               return order[a.duration] - order[b.duration];
             }
             return a.title.localeCompare(b.title, 'fr');
           });
+      },
+
+      activeFilterCount() {
+        return Object.values(this.filters).filter(v => v).length;
       },
 
       resetFilters() {
@@ -143,8 +167,10 @@ const typeEmoji: Record<string, string> = {
         document.body.style.overflow = '';
       },
 
-      formatPrice(p) {
-        return p ? p.toLocaleString('fr-FR') : '—';
+      onImageError(e) {
+        e.target.style.display = 'none';
+        const placeholder = e.target.nextElementSibling;
+        if (placeholder) placeholder.style.display = 'flex';
       },
 
       typeLabel(t)     { return (${JSON.stringify(typeLabels)})[t]       || t; },
@@ -152,7 +178,10 @@ const typeEmoji: Record<string, string> = {
       durationLabel(d) { return (${JSON.stringify(durationLabels)})[d]   || d; },
       diffLabel(d)     { return (${JSON.stringify(difficultyLabels)})[d] || d; },
       seasonLabel(s)   { return (${JSON.stringify(seasonLabels)})[s]     || s; },
-      typeEmoji(t)     { return (${JSON.stringify(typeEmoji)})[t]        || '✨'; },
+      budgetText(b)    { return (${JSON.stringify(budgetLabels)})[b]     || ''; },
+      budgetScale(b)   { return '$'.repeat(b); },
+      budgetAriaLabel(b) { return 'Budget : ' + this.budgetText(b) + ' (' + this.budgetScale(b) + ' sur 4)'; },
+      typeIconSvg(t)   { return (${JSON.stringify(typeIcons)})[t] || ''; },
     }`}
   @keydown.escape.window="closeModal()"
 >
@@ -170,7 +199,7 @@ const typeEmoji: Record<string, string> = {
   <header class="site-header">
     <div class="container">
       <a href="/" class="logo"><img src="https://assets.cocolotravel.com/logos/svg/logo_cloud_logo_linear_sumi.svg" alt="Cocolo Travel" /></a>
-      <span style="font-size:0.85rem; color:var(--color-gray);">Catalogue d'activités</span>
+      <span class="header-tag">Catalogue d'activités</span>
     </div>
   </header>
 
@@ -182,19 +211,35 @@ const typeEmoji: Record<string, string> = {
       <p>Expériences authentiques, guides passionnés, souvenirs inoubliables.</p>
     </div>
 
+    <!-- Mobile filter toggle -->
+    <div class="filter-toolbar">
+      <button class="btn-filter-toggle" @click="filtersOpen = !filtersOpen" :aria-expanded="filtersOpen.toString()" aria-controls="filter-panel">
+        <span class="icon" aria-hidden="true" set:html={iconFilter} />
+        <span>Filtrer</span>
+        <span class="filter-count" x-show="activeFilterCount() > 0" x-text="activeFilterCount()"></span>
+      </button>
+    </div>
+
     <!-- Filter bar -->
-    <div class="filter-bar">
+    <div class="filter-bar" id="filter-panel" :class="{ 'is-open': filtersOpen }">
+      <div class="filter-panel-head">
+        <span class="filter-panel-title">Filtres<span x-show="activeFilterCount() > 0" x-text="' (' + activeFilterCount() + ')'"></span></span>
+        <button class="btn-close-filters" @click="filtersOpen = false" aria-label="Fermer les filtres">
+          <span class="icon" aria-hidden="true" set:html={iconClose} />
+        </button>
+      </div>
+
       <div class="filter-group">
         <label>Type d'activité</label>
         <select x-model="filters.type">
           <option value="">Tous les types</option>
-          <option value="hiking">🥾 Randonnée</option>
-          <option value="cultural">⛩️ Culture</option>
-          <option value="food">🍜 Gastronomie</option>
-          <option value="photography">📷 Photographie</option>
-          <option value="wellness">🧘 Bien-être</option>
-          <option value="adventure">🌊 Aventure</option>
-          <option value="service">🤝 Service</option>
+          <option value="hiking">Randonnée</option>
+          <option value="cultural">Culture</option>
+          <option value="food">Gastronomie</option>
+          <option value="photography">Photographie</option>
+          <option value="wellness">Bien-être</option>
+          <option value="adventure">Aventure</option>
+          <option value="service">Service</option>
         </select>
       </div>
 
@@ -259,18 +304,25 @@ const typeEmoji: Record<string, string> = {
         <label>Trier par</label>
         <select x-model="sortBy">
           <option value="title">Nom A → Z</option>
-          <option value="price-asc">Prix croissant</option>
-          <option value="price-desc">Prix décroissant</option>
+          <option value="budget-asc">Budget croissant</option>
+          <option value="budget-desc">Budget décroissant</option>
           <option value="duration">Durée</option>
         </select>
       </div>
+    </div>
+
+    <!-- Budget legend -->
+    <div class="budget-legend" aria-label="Légende du budget">
+      <span class="budget-legend-item"><span aria-hidden="true">$</span> Économique</span>
+      <span class="budget-legend-item"><span aria-hidden="true">$$</span> Modéré</span>
+      <span class="budget-legend-item"><span aria-hidden="true">$$$</span> Élevé</span>
+      <span class="budget-legend-item"><span aria-hidden="true">$$$$</span> Très élevé</span>
     </div>
 
     <!-- Activity grid -->
     <div class="activity-grid">
       <template x-if="filtered.length === 0">
         <div class="no-results">
-          <p>🔍</p>
           <p>Aucune activité ne correspond à vos filtres.</p>
         </div>
       </template>
@@ -283,21 +335,29 @@ const typeEmoji: Record<string, string> = {
           tabindex="0"
           @keydown.enter="openModal(activity)"
         >
-          <template x-if="activity.image">
-            <img class="card-image" :src="activity.image" :alt="activity.title" loading="lazy" />
-          </template>
-          <template x-if="!activity.image">
-            <div class="card-image-placeholder">
-              <span x-text="typeEmoji(activity.type)"></span>
+          <div class="card-media">
+            <template x-if="activity.image">
+              <img class="card-image" :src="activity.image" :alt="activity.title" loading="lazy" @error="onImageError($event)" />
+            </template>
+            <div class="media-placeholder" :style="activity.image ? 'display:none' : 'display:flex'">
+              <img class="placeholder-cloud" src={cloudPlaceholder} alt="" />
             </div>
-          </template>
+          </div>
 
           <div class="card-body">
             <div class="card-tags">
-              <span class="tag type"   x-text="typeLabel(activity.type)"></span>
-              <span class="tag region" x-text="regionLabel(activity.region)"></span>
-              <template x-for="s in activity.seasons.slice(0,2)" :key="s">
-                <span class="tag season" x-text="seasonLabel(s)"></span>
+              <span class="tag type">
+                <span class="tag-icon" aria-hidden="true" x-html="typeIconSvg(activity.type)"></span>
+                <span x-text="typeLabel(activity.type)"></span>
+              </span>
+              <span class="tag" x-text="regionLabel(activity.region)"></span>
+              <template x-if="activity.allSeasons">
+                <span class="tag season">Toute l'année</span>
+              </template>
+              <template x-if="!activity.allSeasons">
+                <template x-for="s in activity.seasons" :key="s">
+                  <span class="tag season" x-text="seasonLabel(s)"></span>
+                </template>
               </template>
             </div>
 
@@ -309,9 +369,8 @@ const typeEmoji: Record<string, string> = {
                 <span x-text="durationLabel(activity.duration)"></span>
                 <span x-text="diffLabel(activity.difficulty)"></span>
               </div>
-              <div class="card-price" x-show="activity.price">
-                <span x-text="formatPrice(activity.price)"></span>
-                <span class="currency">¥</span>
+              <div class="card-budget" x-show="activity.budget" role="img" :aria-label="activity.budget ? budgetAriaLabel(activity.budget) : ''">
+                <span aria-hidden="true" x-text="budgetScale(activity.budget)"></span>
               </div>
             </div>
           </div>
@@ -339,26 +398,36 @@ const typeEmoji: Record<string, string> = {
     >
       <template x-if="modal">
         <div>
-          <template x-if="modal.image">
-            <img class="modal-image" :src="modal.image" :alt="modal.title" />
-          </template>
-          <template x-if="!modal.image">
-            <div class="modal-image-placeholder">
-              <span x-text="typeEmoji(modal.type)"></span>
+          <div class="card-media modal-media">
+            <template x-if="modal.image">
+              <img class="modal-image" :src="modal.image" :alt="modal.title" @error="onImageError($event)" />
+            </template>
+            <div class="media-placeholder" :style="modal.image ? 'display:none' : 'display:flex'">
+              <img class="placeholder-cloud" src={cloudPlaceholder} alt="" />
             </div>
-          </template>
+          </div>
 
           <div class="modal-body">
             <div class="modal-header">
               <h2 class="modal-title" x-text="modal.title"></h2>
-              <button class="modal-close" @click="closeModal()" aria-label="Fermer">✕</button>
+              <button class="modal-close" @click="closeModal()" aria-label="Fermer">
+                <span class="icon" aria-hidden="true" set:html={iconClose} />
+              </button>
             </div>
 
             <div class="modal-tags">
-              <span class="tag type"   x-text="typeLabel(modal.type)"></span>
-              <span class="tag region" x-text="regionLabel(modal.region)"></span>
-              <template x-for="s in modal.seasons" :key="s">
-                <span class="tag season" x-text="seasonLabel(s)"></span>
+              <span class="tag type">
+                <span class="tag-icon" aria-hidden="true" x-html="typeIconSvg(modal.type)"></span>
+                <span x-text="typeLabel(modal.type)"></span>
+              </span>
+              <span class="tag" x-text="regionLabel(modal.region)"></span>
+              <template x-if="modal.allSeasons">
+                <span class="tag season">Toute l'année</span>
+              </template>
+              <template x-if="!modal.allSeasons">
+                <template x-for="s in modal.seasons" :key="s">
+                  <span class="tag season" x-text="seasonLabel(s)"></span>
+                </template>
               </template>
             </div>
 
@@ -377,12 +446,12 @@ const typeEmoji: Record<string, string> = {
               </div>
             </div>
 
-            <template x-if="modal.price">
-              <div class="modal-price-row">
-                <span class="modal-price-label">Prix par personne</span>
-                <span class="modal-price-value">
-                  <span x-text="formatPrice(modal.price)"></span>
-                  <span class="currency"> ¥</span>
+            <template x-if="modal.budget">
+              <div class="modal-budget-row">
+                <span class="modal-budget-label">Budget</span>
+                <span class="modal-budget-value" role="img" :aria-label="budgetAriaLabel(modal.budget)">
+                  <span aria-hidden="true" x-text="budgetScale(modal.budget)"></span>
+                  <span class="modal-budget-text" aria-hidden="true" x-text="budgetText(modal.budget)"></span>
                 </span>
               </div>
             </template>
