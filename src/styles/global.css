@@ -524,7 +524,7 @@ img { display: block; max-width: 100%; }
 
 .modal-specs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
   gap: 1rem;
   background: var(--color-brand-millennium-washi);
   border-radius: var(--radius-sm);
@@ -552,7 +552,6 @@ img { display: block; max-width: 100%; }
   font-weight: var(--font-weights-semibold);
   font-size: var(--font-size-base);
   color: var(--color-text-primary);
-  text-transform: capitalize;
 }
 
 .modal-budget-row {
@@ -643,6 +642,5 @@ img { display: block; max-width: 100%; }
 
   .filter-group { min-width: 100%; }
 
-  .modal-specs { grid-template-columns: repeat(2, 1fr); }
   .modal-header { flex-direction: column; }
 }

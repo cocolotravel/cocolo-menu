@@ -1,23 +1,209 @@
 ---
-import { getCollection, render, type CollectionEntry } from 'astro:content';
+import https from 'node:https';
+import http from 'node:http';
 import '../styles/global.css';
 
-const allActivities = await getCollection('activities');
+// ── Fetch the catalogue from Xano (build time only — never shipped to the client) ──
+const XANO_MENU_URL = process.env.XANO_MENU_URL;
+const XANO_MENU_KEY = process.env.XANO_MENU_KEY;
 
-// Render markdown bodies at build time
-const rendered = await Promise.all(
-  allActivities.map(async (a: CollectionEntry<'activities'>) => {
-    const { Content } = await render(a);
-    return { entry: a, Content };
+if (!XANO_MENU_URL || !XANO_MENU_KEY) {
+  throw new Error(
+    'Missing XANO_MENU_URL and/or XANO_MENU_KEY environment variables. Set both before building — see README.md.'
+  );
+}
+
+// Node's global fetch (undici) can leave a dangling keep-alive handle that
+// crashes the process on exit on some platforms; a plain https request avoids it.
+function fetchJson(url: string, headers: Record<string, string>): Promise<{ statusCode: number; statusMessage: string; body: string }> {
+  const client = url.startsWith('http://') ? http : https;
+  return new Promise((resolve, reject) => {
+    const req = client.get(url, { headers }, (res) => {
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => resolve({ statusCode: res.statusCode || 0, statusMessage: res.statusMessage || '', body: data }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+let rawData;
+try {
+  const { statusCode, statusMessage, body } = await fetchJson(XANO_MENU_URL, { 'X-Menu-Key': XANO_MENU_KEY });
+  if (statusCode < 200 || statusCode >= 300) {
+    throw new Error(`Xano responded with ${statusCode} ${statusMessage}`);
+  }
+  rawData = JSON.parse(body);
+} catch (err) {
+  throw new Error(`Failed to fetch the menu from Xano: ${err instanceof Error ? err.message : err}`);
+}
+
+if (!Array.isArray(rawData)) {
+  throw new Error('Xano menu response was not a JSON list — refusing to build.');
+}
+if (rawData.length === 0) {
+  throw new Error('Xano menu response was empty — refusing to publish an empty catalogue.');
+}
+
+// ── Helpers ──────────────────────────────────────────────────────────
+
+const DIACRITIC_MARKS = new RegExp('[' + String.fromCharCode(0x0300) + '-' + String.fromCharCode(0x036f) + ']', 'g');
+
+function slugify(title: string): string {
+  return title
+    .normalize('NFD').replace(DIACRITIC_MARKS, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// Light Markdown → safe HTML: paragraphs, line breaks, bold/italic. Never raw HTML.
+function lightMarkdownToHtml(text: string | null | undefined): string {
+  if (!text) return '';
+  const escaped = escapeHtml(text);
+  const inline = escaped
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*(.+?)\*/g, '<em>$1</em>')
+    .replace(/_(.+?)_/g, '<em>$1</em>');
+  return inline
+    .split(/\n{2,}/)
+    .map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`)
+    .join('');
+}
+
+// First one or two sentences of quote_text, as plain text, for the card summary.
+function firstSentences(text: string | null | undefined, n = 2): string {
+  if (!text) return '';
+  const plain = text.replace(/\n+/g, ' ').replace(/\*\*|\*|_/g, '').trim();
+  const parts = plain.match(/[^.!?]+[.!?]+(\s|$)/g);
+  if (!parts || parts.length === 0) return plain.slice(0, 220).trim();
+  return parts.slice(0, n).join('').trim();
+}
+
+const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const MONTH_NAMES = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+
+function parseMonthDay(s: unknown): { month: number; day: number } | null {
+  if (typeof s !== 'string') return null;
+  const m = s.match(/^(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const month = parseInt(m[1], 10);
+  const day = parseInt(m[2], 10);
+  if (month < 1 || month > 12) return null;
+  if (day < 1 || day > DAYS_IN_MONTH[month - 1]) return null;
+  return { month, day };
+}
+
+// Availability period from available_from/available_to (MM-DD, yearly, may wrap over New Year).
+function computeAvailability(from: unknown, to: unknown): { label: string | null; anomaly: boolean } {
+  const fromSet = from != null && from !== '';
+  const toSet = to != null && to !== '';
+  if (!fromSet && !toSet) return { label: null, anomaly: false };
+  if (fromSet !== toSet) return { label: null, anomaly: true };
+  const f = parseMonthDay(from);
+  const t = parseMonthDay(to);
+  if (!f || !t) return { label: null, anomaly: true };
+  return {
+    label: `Du ${f.day} ${MONTH_NAMES[f.month - 1]} au ${t.day} ${MONTH_NAMES[t.month - 1]}`,
+    anomaly: false,
+  };
+}
+
+// Duration display/filter-bucket/sort value from number_days + duration (minutes).
+function computeDuration(numberDaysRaw: unknown, durationRaw: unknown, menuType: string | null) {
+  const days = (typeof numberDaysRaw === 'number' && numberDaysRaw > 0) ? numberDaysRaw : 1;
+  const minutes = (typeof durationRaw === 'number' && durationRaw > 0) ? durationRaw : 0;
+
+  if (days > 1) {
+    return { label: `${days} jours`, bucket: 'multi-day', sortMinutes: days * 1440 };
+  }
+  if (minutes > 0) {
+    const bucket = minutes <= 300 ? 'half-day' : 'full-day';
+    let label: string;
+    if (minutes < 60) label = `${minutes} min`;
+    else {
+      const h = Math.floor(minutes / 60);
+      const m = minutes % 60;
+      label = m === 0 ? `${h} h` : `${h} h ${m}`;
+    }
+    return { label, bucket, sortMinutes: minutes };
+  }
+  if (menuType === 'transport' || menuType === 'service') {
+    return { label: '', bucket: null, sortMinutes: null };
+  }
+  return { label: '1 jour', bucket: 'full-day', sortMinutes: 1440 };
+}
+
+// ── Validate shape, then map to the explicit field allowlist ──────────
+
+const skipped: string[] = [];
+const availabilityAnomalies: { id: string; title: string }[] = [];
+
+const activities = rawData
+  .map((raw: any) => {
+    if (!raw || typeof raw !== 'object' || !raw.id || !raw.title) {
+      skipped.push(raw && raw.id ? String(raw.id) : '(missing id)');
+      return null;
+    }
+
+    const id = raw.id;
+    const title = String(raw.title);
+    const quoteText: string | null = typeof raw.quote_text === 'string' && raw.quote_text.trim() ? raw.quote_text : null;
+    const images: string[] = Array.isArray(raw.images) ? raw.images.filter((u: unknown) => typeof u === 'string') : [];
+    const menuType: string | null = typeof raw.menu_type === 'string' && raw.menu_type ? raw.menu_type : null;
+    const city: string | null = typeof raw.city === 'string' && raw.city.trim() ? raw.city.trim() : null;
+    const budget: number | null = (typeof raw.menu_budget === 'number' && raw.menu_budget >= 1 && raw.menu_budget <= 4) ? raw.menu_budget : null;
+
+    const duration = computeDuration(raw.number_days, raw.duration, menuType);
+    const availability = computeAvailability(raw.available_from, raw.available_to);
+    if (availability.anomaly) availabilityAnomalies.push({ id: String(id), title });
+
+    return {
+      id,
+      slug: slugify(title) + '-' + String(id).slice(0, 8),
+      title,
+      summary: firstSentences(quoteText),
+      descriptionHtml: lightMarkdownToHtml(quoteText),
+      image: images[0] || '',
+      type: menuType,
+      city,
+      budget,
+      durationLabel: duration.label,
+      durationBucket: duration.bucket,
+      durationSortMinutes: duration.sortMinutes,
+      availabilityLabel: availability.label,
+    };
   })
-);
+  .filter((a: any) => a !== null);
 
-const activities = rendered.map(({ entry }) => ({
-  slug: entry.id,
-  ...entry.data,
-  image: entry.data.image ?? '',
-  allSeasons: entry.data.seasons.length === 4,
-}));
+if (activities.length === 0) {
+  throw new Error('No valid services survived mapping — refusing to publish an empty catalogue.');
+}
+
+const cities = [...new Set(activities.map((a) => a.city).filter((c): c is string => !!c))]
+  .sort((a, b) => a.localeCompare(b, 'fr'));
+
+// Build-time report (no secrets, nothing from the raw URL/key ever logged).
+console.log(`[xano-menu] published ${activities.length} of ${rawData.length} fetched services`);
+if (skipped.length) console.log(`[xano-menu] skipped (missing id/title): ${skipped.join(', ')}`);
+console.log(`[xano-menu] missing photo: ${activities.filter((a) => !a.image).length}`);
+console.log(`[xano-menu] missing description: ${activities.filter((a) => !a.descriptionHtml).length}`);
+console.log(`[xano-menu] missing type: ${activities.filter((a) => !a.type).length}`);
+if (availabilityAnomalies.length) {
+  console.log(`[xano-menu] availability anomalies (partial/invalid dates, treated as no period): ${availabilityAnomalies.map((a) => `${a.title} (${a.id.slice(0,8)})`).join(', ')}`);
+}
 
 const typeLabels: Record<string, string> = {
   hiking: 'Randonnée',
@@ -27,36 +213,7 @@ const typeLabels: Record<string, string> = {
   wellness: 'Bien-être',
   adventure: 'Aventure',
   service: 'Service',
-};
-
-const regionLabels: Record<string, string> = {
-  tokyo: 'Tokyo',
-  kyoto: 'Kyoto',
-  osaka: 'Osaka',
-  hakone: 'Hakone',
-  koyasan: 'Kōya-san',
-  nagoya: 'Nagoya',
-  rural: 'Campagne',
-  multiple: 'Plusieurs régions',
-};
-
-const durationLabels: Record<string, string> = {
-  'half-day': 'Demi-journée',
-  'full-day': 'Journée complète',
-  'multi-day': 'Plusieurs jours',
-};
-
-const difficultyLabels: Record<string, string> = {
-  easy: 'Facile',
-  moderate: 'Modéré',
-  challenging: 'Difficile',
-};
-
-const seasonLabels: Record<string, string> = {
-  spring: 'Printemps',
-  summer: 'Été',
-  autumn: 'Automne',
-  winter: 'Hiver',
+  transport: 'Transport',
 };
 
 const budgetLabels: Record<number, string> = {
@@ -75,6 +232,7 @@ const typeIcons: Record<string, string> = {
   wellness: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.3"/><circle cx="12" cy="12" r="5.6"/><circle cx="12" cy="12" r="9"/></svg>',
   adventure: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 10c1.8-2.4 3.6-2.4 5.4 0s3.6 2.4 5.4 0 3.6-2.4 5.4 0 3.6 2.4 5.4 0"/><path d="M2 15.5c1.8-2.4 3.6-2.4 5.4 0s3.6 2.4 5.4 0 3.6-2.4 5.4 0 3.6 2.4 5.4 0"/></svg>',
   service: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.2a5.4 5.4 0 0 0-5.4 5.4v2.6l-1.8 3h14.4l-1.8-3v-2.6A5.4 5.4 0 0 0 12 4.2Z"/><path d="M9.8 18.4a2.2 2.2 0 0 0 4.4 0"/></svg>',
+  transport: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 16v-3.3a2 2 0 0 1 .4-1.2l2-2.7a2 2 0 0 1 1.6-.8h9a2 2 0 0 1 1.6.8l2 2.7a2 2 0 0 1 .4 1.2V16"/><path d="M3 16h18M6.5 16v1.7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V16M21 16v1.7a1 1 0 0 1-1 1h-1.5a1 1 0 0 1-1-1V16"/><circle cx="7.5" cy="13.3" r="1"/><circle cx="16.5" cy="13.3" r="1"/></svg>',
 };
 
 const iconClose = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 5l14 14M19 5 5 19"/></svg>';
@@ -116,11 +274,10 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
 <body
   x-data={`{
       activities: ${JSON.stringify(activities)},
-      filters: { type: '', region: '', duration: '', difficulty: '', season: '' },
+      filters: { type: '', city: '', duration: '' },
       sortBy: 'title',
       filtersOpen: false,
       modal: null,
-      modalBodyHtml: '',
       linkCopied: false,
       copyTimer: null,
 
@@ -130,20 +287,23 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
       },
 
       syncFromHash() {
-        const slug = location.hash.slice(1);
-        if (!slug) { this.deactivateModal(); return; }
-        const activity = this.activities.find(a => a.slug === slug);
+        const hash = location.hash.slice(1);
+        if (!hash) { this.deactivateModal(); return; }
+        let activity = this.activities.find(a => a.slug === hash);
+        if (!activity) {
+          const idx = hash.lastIndexOf('-');
+          const idPrefix = idx >= 0 ? hash.slice(idx + 1) : hash;
+          activity = this.activities.find(a => String(a.id).slice(0, 8) === idPrefix);
+        }
         if (activity) this.activateModal(activity); else this.deactivateModal();
       },
 
       get filtered() {
         return this.activities
           .filter(a => {
-            if (this.filters.type       && a.type       !== this.filters.type)       return false;
-            if (this.filters.region     && a.region     !== this.filters.region)     return false;
-            if (this.filters.duration   && a.duration   !== this.filters.duration)   return false;
-            if (this.filters.difficulty && a.difficulty !== this.filters.difficulty) return false;
-            if (this.filters.season     && !a.seasons.includes(this.filters.season)) return false;
+            if (this.filters.type     && a.type     !== this.filters.type)     return false;
+            if (this.filters.city     && a.city     !== this.filters.city)     return false;
+            if (this.filters.duration && a.durationBucket !== this.filters.duration) return false;
             return true;
           })
           .sort((a, b) => {
@@ -154,8 +314,10 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
               return this.sortBy === 'budget-asc' ? a.budget - b.budget : b.budget - a.budget;
             }
             if (this.sortBy === 'duration') {
-              const order = { 'half-day': 0, 'full-day': 1, 'multi-day': 2 };
-              return order[a.duration] - order[b.duration];
+              if (a.durationSortMinutes == null && b.durationSortMinutes == null) return 0;
+              if (a.durationSortMinutes == null) return 1;
+              if (b.durationSortMinutes == null) return -1;
+              return a.durationSortMinutes - b.durationSortMinutes;
             }
             return a.title.localeCompare(b.title, 'fr');
           });
@@ -166,19 +328,16 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
       },
 
       resetFilters() {
-        this.filters = { type: '', region: '', duration: '', difficulty: '', season: '' };
+        this.filters = { type: '', city: '', duration: '' };
       },
 
       activateModal(activity) {
         this.modal = activity;
-        const el = document.getElementById('body-' + activity.slug);
-        this.modalBodyHtml = el ? el.innerHTML : '';
         document.body.style.overflow = 'hidden';
       },
 
       deactivateModal() {
         this.modal = null;
-        this.modalBodyHtml = '';
         document.body.style.overflow = '';
       },
 
@@ -196,8 +355,8 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
         }
       },
 
-      copyLink(slug) {
-        const url = location.origin + location.pathname + '#' + slug;
+      copyLink(activity) {
+        const url = location.origin + location.pathname + '#' + activity.slug;
         const done = () => {
           this.linkCopied = true;
           clearTimeout(this.copyTimer);
@@ -225,10 +384,6 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
       },
 
       typeLabel(t)     { return (${JSON.stringify(typeLabels)})[t]       || t; },
-      regionLabel(r)   { return (${JSON.stringify(regionLabels)})[r]     || r; },
-      durationLabel(d) { return (${JSON.stringify(durationLabels)})[d]   || d; },
-      diffLabel(d)     { return (${JSON.stringify(difficultyLabels)})[d] || d; },
-      seasonLabel(s)   { return (${JSON.stringify(seasonLabels)})[s]     || s; },
       budgetText(b)    { return (${JSON.stringify(budgetLabels)})[b]     || ''; },
       budgetScale(b)   { return '$'.repeat(b); },
       budgetAriaLabel(b) { return 'Budget : ' + this.budgetText(b) + ' (' + this.budgetScale(b) + ' sur 4)'; },
@@ -236,15 +391,6 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
     }`}
   @keydown.escape.window="closeModal()"
 >
-
-  <!-- Hidden rendered activity bodies (read by modal at open time) -->
-  <div style="display:none" aria-hidden="true">
-    {rendered.map(({ entry, Content }) => (
-      <div id={`body-${entry.id}`}>
-        <Content />
-      </div>
-    ))}
-  </div>
 
   <!-- Header -->
   <header class="site-header">
@@ -291,21 +437,15 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
           <option value="wellness">Bien-être</option>
           <option value="adventure">Aventure</option>
           <option value="service">Service</option>
+          <option value="transport">Transport</option>
         </select>
       </div>
 
       <div class="filter-group">
-        <label>Région</label>
-        <select x-model="filters.region">
-          <option value="">Toutes les régions</option>
-          <option value="tokyo">Tokyo</option>
-          <option value="kyoto">Kyoto</option>
-          <option value="osaka">Osaka</option>
-          <option value="hakone">Hakone</option>
-          <option value="koyasan">Kōya-san</option>
-          <option value="nagoya">Nagoya</option>
-          <option value="rural">Campagne</option>
-          <option value="multiple">Plusieurs régions</option>
+        <label>Ville</label>
+        <select x-model="filters.city">
+          <option value="">Toutes les villes</option>
+          {cities.map((c) => <option value={c}>{c}</option>)}
         </select>
       </div>
 
@@ -316,27 +456,6 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
           <option value="half-day">Demi-journée</option>
           <option value="full-day">Journée complète</option>
           <option value="multi-day">Plusieurs jours</option>
-        </select>
-      </div>
-
-      <div class="filter-group">
-        <label>Difficulté</label>
-        <select x-model="filters.difficulty">
-          <option value="">Tous niveaux</option>
-          <option value="easy">Facile</option>
-          <option value="moderate">Modéré</option>
-          <option value="challenging">Difficile</option>
-        </select>
-      </div>
-
-      <div class="filter-group">
-        <label>Saison</label>
-        <select x-model="filters.season">
-          <option value="">Toutes saisons</option>
-          <option value="spring">Printemps</option>
-          <option value="summer">Été</option>
-          <option value="autumn">Automne</option>
-          <option value="winter">Hiver</option>
         </select>
       </div>
 
@@ -396,29 +515,29 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
           </div>
 
           <div class="card-body">
-            <div class="card-tags">
-              <span class="tag type">
-                <span class="tag-icon" aria-hidden="true" x-html="typeIconSvg(activity.type)"></span>
-                <span x-text="typeLabel(activity.type)"></span>
-              </span>
-              <span class="tag" x-text="regionLabel(activity.region)"></span>
-              <template x-if="activity.allSeasons">
-                <span class="tag season">Toute l'année</span>
+            <div class="card-tags" x-show="activity.type || activity.city || activity.availabilityLabel">
+              <template x-if="activity.type">
+                <span class="tag type">
+                  <span class="tag-icon" aria-hidden="true" x-html="typeIconSvg(activity.type)"></span>
+                  <span x-text="typeLabel(activity.type)"></span>
+                </span>
               </template>
-              <template x-if="!activity.allSeasons">
-                <template x-for="s in activity.seasons" :key="s">
-                  <span class="tag season" x-text="seasonLabel(s)"></span>
-                </template>
+              <template x-if="activity.city">
+                <span class="tag" x-text="activity.city"></span>
+              </template>
+              <template x-if="activity.availabilityLabel">
+                <span class="tag" x-text="activity.availabilityLabel"></span>
               </template>
             </div>
 
-            <h2 class="card-title"   x-text="activity.title"></h2>
-            <p  class="card-summary" x-text="activity.summary"></p>
+            <h2 class="card-title" x-text="activity.title"></h2>
+            <template x-if="activity.summary">
+              <p class="card-summary" x-text="activity.summary"></p>
+            </template>
 
-            <div class="card-footer">
-              <div class="card-meta">
-                <span x-text="durationLabel(activity.duration)"></span>
-                <span x-text="diffLabel(activity.difficulty)"></span>
+            <div class="card-footer" x-show="activity.durationLabel || activity.budget">
+              <div class="card-meta" x-show="activity.durationLabel">
+                <span x-text="activity.durationLabel"></span>
               </div>
               <div class="card-budget" x-show="activity.budget" role="img" :aria-label="activity.budget ? budgetAriaLabel(activity.budget) : ''">
                 <span aria-hidden="true" x-text="budgetScale(activity.budget)"></span>
@@ -469,7 +588,7 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
             <div class="modal-actions">
               <button
                 class="btn-copy-link"
-                @click="copyLink(modal.slug)"
+                @click="copyLink(modal)"
                 :aria-label="linkCopied ? 'Lien copié' : 'Copier le lien de cette activité'"
               >
                 <span class="icon" aria-hidden="true" set:html={iconLink} />
@@ -477,35 +596,34 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
               </button>
             </div>
 
-            <div class="modal-tags">
-              <span class="tag type">
-                <span class="tag-icon" aria-hidden="true" x-html="typeIconSvg(modal.type)"></span>
-                <span x-text="typeLabel(modal.type)"></span>
-              </span>
-              <span class="tag" x-text="regionLabel(modal.region)"></span>
-              <template x-if="modal.allSeasons">
-                <span class="tag season">Toute l'année</span>
+            <div class="modal-tags" x-show="modal.type || modal.city || modal.availabilityLabel">
+              <template x-if="modal.type">
+                <span class="tag type">
+                  <span class="tag-icon" aria-hidden="true" x-html="typeIconSvg(modal.type)"></span>
+                  <span x-text="typeLabel(modal.type)"></span>
+                </span>
               </template>
-              <template x-if="!modal.allSeasons">
-                <template x-for="s in modal.seasons" :key="s">
-                  <span class="tag season" x-text="seasonLabel(s)"></span>
-                </template>
+              <template x-if="modal.city">
+                <span class="tag" x-text="modal.city"></span>
+              </template>
+              <template x-if="modal.availabilityLabel">
+                <span class="tag" x-text="modal.availabilityLabel"></span>
               </template>
             </div>
 
-            <div class="modal-specs">
-              <div class="modal-spec">
-                <span class="spec-label">Durée</span>
-                <span class="spec-value" x-text="durationLabel(modal.duration)"></span>
-              </div>
-              <div class="modal-spec">
-                <span class="spec-label">Difficulté</span>
-                <span class="spec-value" x-text="diffLabel(modal.difficulty)"></span>
-              </div>
-              <div class="modal-spec">
-                <span class="spec-label">Région</span>
-                <span class="spec-value" x-text="regionLabel(modal.region)"></span>
-              </div>
+            <div class="modal-specs" x-show="modal.durationLabel || modal.city">
+              <template x-if="modal.durationLabel">
+                <div class="modal-spec">
+                  <span class="spec-label">Durée</span>
+                  <span class="spec-value" x-text="modal.durationLabel"></span>
+                </div>
+              </template>
+              <template x-if="modal.city">
+                <div class="modal-spec">
+                  <span class="spec-label">Ville</span>
+                  <span class="spec-value" x-text="modal.city"></span>
+                </div>
+              </template>
             </div>
 
             <template x-if="modal.budget">
@@ -518,7 +636,7 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
               </div>
             </template>
 
-            <div class="modal-description" x-html="modalBodyHtml"></div>
+            <div class="modal-description" x-show="modal.descriptionHtml" x-html="modal.descriptionHtml"></div>
           </div>
         </div>
       </template>
