@@ -69,24 +69,56 @@ function escapeHtml(s: string): string {
     .replace(/'/g, '&#39;');
 }
 
-// Light Markdown → safe HTML: paragraphs, line breaks, bold/italic. Never raw HTML.
-function lightMarkdownToHtml(text: string | null | undefined): string {
-  if (!text) return '';
-  const escaped = escapeHtml(text);
-  const inline = escaped
+const QUOTE_LINE = /^\s*>\s?/;
+const noteIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="7.8" r="0.9" fill="currentColor" stroke="none"/></svg>';
+
+// Strip a leading ">" marker from any line that has one (without touching the rest of the line).
+function stripQuoteMarkers(text: string): string {
+  return text.split('\n').map((line) => line.replace(QUOTE_LINE, '')).join('\n');
+}
+
+function inlineFormat(escaped: string): string {
+  return escaped
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/\*(.+?)\*/g, '<em>$1</em>')
     .replace(/_(.+?)_/g, '<em>$1</em>');
-  return inline
+}
+
+function paragraphsHtml(rawLines: string): string {
+  return inlineFormat(escapeHtml(rawLines))
     .split(/\n{2,}/)
     .map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`)
+    .join('');
+}
+
+// Light Markdown → safe HTML: paragraphs, line breaks, bold/italic, and a note
+// callout for consecutive lines starting with ">" (the marker itself is never
+// shown). Everything else is HTML-escaped first — never raw HTML.
+function lightMarkdownToHtml(text: string | null | undefined): string {
+  if (!text) return '';
+
+  const segments: { isNote: boolean; lines: string[] }[] = [];
+  for (const line of text.split('\n')) {
+    const isNote = QUOTE_LINE.test(line);
+    const content = isNote ? line.replace(QUOTE_LINE, '') : line;
+    const last = segments[segments.length - 1];
+    if (last && last.isNote === isNote) last.lines.push(content);
+    else segments.push({ isNote, lines: [content] });
+  }
+
+  return segments
+    .map((seg) => {
+      const body = paragraphsHtml(seg.lines.join('\n'));
+      if (!seg.isNote) return body;
+      return `<div class="note"><span class="note-icon" aria-hidden="true">${noteIcon}</span><div class="note-content"><span class="note-title">Conseil</span>${body}</div></div>`;
+    })
     .join('');
 }
 
 // First one or two sentences of quote_text, as plain text, for the card summary.
 function firstSentences(text: string | null | undefined, n = 2): string {
   if (!text) return '';
-  const plain = text.replace(/\n+/g, ' ').replace(/\*\*|\*|_/g, '').trim();
+  const plain = stripQuoteMarkers(text).replace(/\n+/g, ' ').replace(/\*\*|\*|_/g, '').trim();
   const parts = plain.match(/[^.!?]+[.!?]+(\s|$)/g);
   if (!parts || parts.length === 0) return plain.slice(0, 220).trim();
   return parts.slice(0, n).join('').trim();
@@ -405,7 +437,7 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
     <!-- Hero -->
     <div class="hero">
       <h1>Nos activités au <em>Japon</em></h1>
-      <p>Expériences authentiques, guides passionnés, souvenirs inoubliables.</p>
+      <p>Ateliers, visites et trajets au Japon, choisis un par un pour votre voyage.</p>
     </div>
 
     <!-- Mobile filter toggle -->
@@ -645,7 +677,7 @@ const cloudPlaceholder = 'https://assets.cocolotravel.com/logos/svg/logo_cloud_l
 
   <!-- Footer -->
   <footer class="site-footer">
-    <p>© 2025 Cocolo Travel — Tous droits réservés</p>
+    <p>© {new Date().getFullYear()} Cocolo Travel — Tous droits réservés</p>
   </footer>
 
 </body>
